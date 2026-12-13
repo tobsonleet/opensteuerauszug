@@ -63,6 +63,7 @@ class DegiroRowKind(Enum):
     CORPORATE_CASH = auto()
     DELISTING = auto()
     DEPOSIT = auto()
+    WITHDRAWAL = auto()
     FLATEX_INTEREST = auto()
     CASH_SWEEP_IN = auto()
     CASH_SWEEP_OUT = auto()
@@ -87,17 +88,24 @@ _EXACT_MATCH: dict[str, DegiroRowKind] = {
     "Opération de change - Crédit": DegiroRowKind.FX_CREDIT,
     "Operation de change - Crédit": DegiroRowKind.FX_CREDIT,
     "FX-Gutschrift": DegiroRowKind.FX_CREDIT,
+    "Währungswechsel (Einbuchung)": DegiroRowKind.FX_CREDIT,
     "FX Debit": DegiroRowKind.FX_DEBIT,
     "Prelievo FX": DegiroRowKind.FX_DEBIT,
     "Débit FX": DegiroRowKind.FX_DEBIT,
     "Opération de change - Débit": DegiroRowKind.FX_DEBIT,
     "Operation de change - Débit": DegiroRowKind.FX_DEBIT,
     "FX-Belastung": DegiroRowKind.FX_DEBIT,
+    "Währungswechsel (Ausbuchung)": DegiroRowKind.FX_DEBIT,
     "Deposit": DegiroRowKind.DEPOSIT,
     "Deposito": DegiroRowKind.DEPOSIT,
     "Dépôt": DegiroRowKind.DEPOSIT,
     "Einzahlung": DegiroRowKind.DEPOSIT,
+    "Auszahlung": DegiroRowKind.WITHDRAWAL,
     "Degiro Cash Sweep Transfer": DegiroRowKind.DEGIRO_SWEEP,
+    "Geldmarktfonds Kompensation": DegiroRowKind.FLATEX_INTEREST,
+    # Monthly debit interest on a negative balance (German counterpart of
+    # "Intérêts débiteurs mensuels (débit argent)").
+    "Zinsen": DegiroRowKind.FEE_TRANSACTION,
 }
 
 # Prefix-match descriptions → row kind (case-sensitive).
@@ -111,6 +119,9 @@ _PREFIX_MATCH: list[tuple[str, DegiroRowKind]] = [
     ("Vente ", DegiroRowKind.BUY_SELL),
     ("Kauf ", DegiroRowKind.BUY_SELL),
     ("Verkauf ", DegiroRowKind.BUY_SELL),
+    # Fund merger legs, e.g. "FUSION: Verkauf 1’105 zu je 14.2055 EUR (LU1781541179)"
+    ("FUSION: Kauf ", DegiroRowKind.BUY_SELL),
+    ("FUSION: Verkauf ", DegiroRowKind.BUY_SELL),
     # CORPORATE_CASH
     ("Corporate Action Cash Settlement", DegiroRowKind.CORPORATE_CASH),
     # DELISTING
@@ -119,8 +130,10 @@ _PREFIX_MATCH: list[tuple[str, DegiroRowKind]] = [
     ("Transfer from", DegiroRowKind.CASH_SWEEP_IN),
     ("Virement depuis", DegiroRowKind.CASH_SWEEP_IN),
     ("Überweisung von", DegiroRowKind.CASH_SWEEP_IN),
+    ("Auszahlung von Ihrem Geldkonto", DegiroRowKind.CASH_SWEEP_IN),
     ("Transfer to", DegiroRowKind.CASH_SWEEP_OUT),
     ("Überweisung an", DegiroRowKind.CASH_SWEEP_OUT),
+    ("Überweisung auf Ihr Geldkonto", DegiroRowKind.CASH_SWEEP_OUT),
     ("Virement vers", DegiroRowKind.CASH_SWEEP_OUT),
     ("Retrait de fonds", DegiroRowKind.CASH_SWEEP_OUT),
 ]
@@ -143,6 +156,7 @@ _PREFIX_MATCH_NOCASE: list[tuple[str, DegiroRowKind]] = [
     ("degiro börsengebühren", DegiroRowKind.FEE_CONNECTION),
     ("degiro anschlussgebühren", DegiroRowKind.FEE_CONNECTION),
     ("frais de connexion aux places boursières", DegiroRowKind.FEE_CONNECTION),
+    ("einrichtung von handelsmodalitäten", DegiroRowKind.FEE_CONNECTION),
 ]
 
 # Substring-match descriptions → row kind (case-insensitive).

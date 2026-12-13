@@ -18,6 +18,8 @@ Key design choices
 * Securities present in Account.csv but absent from Portfolio.csv (e.g.
   delisted equities) get an explicit zero closing-balance stock so the
   reconciler can backward-synthesize the correct opening balance.
+* Portfolio.csv can list a cash row per currency wallet; each currency becomes
+  its own bank account rather than the last row winning.
 """
 
 import logging
@@ -26,7 +28,7 @@ import re
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from opensteuerauszug.config.models import DegiroAccountSettings
 from opensteuerauszug.importers.common import (
@@ -34,7 +36,6 @@ from opensteuerauszug.importers.common import (
     PositionHints,
     SecurityNameRegistry,
     SecurityPositionData,
-    apply_withholding_tax_fields,
     augment_list_of_bank_accounts,
     augment_list_of_securities,
     build_client,
@@ -65,10 +66,19 @@ logger = logging.getLogger(__name__)
 # Regex for trade description lines, e.g.:
 #   Buy 60 iShares S&P 500 Info Technolg Sctr UCITS ETF USD A@20.08 EUR (IE00B3WJKG14)
 #   Sell 10 Vanguard S&P 500 UCITS ETF USD Dis@71.00 EUR (IE00B3XXRP09)
+# A newer DEGIRO export variant drops the inline product name and uses
+# "zu je" ("at each") instead of "@", e.g.:
+#   Kauf 3 zu je 64,91 EUR (IE00B8FHGS14)
+#   Verkauf 20 zu je 3,95 EUR (DE000BY5LZ46)
+# Fund mergers produce trade legs with a "FUSION:" prefix, and Swiss-locale
+# exports use the typographic apostrophe as thousands separator, e.g.:
+#   FUSION: Verkauf 1’105 zu je 14.2055 EUR (LU1781541179)
 _TRADE_RE = re.compile(
-    r"^(Buy|Sell|Acquisto|Vendita|Achat|Vente|Kauf|Verkauf)"
-    r"\s+(\d[\d'.]*(?:[.,]\d+)?)\s+(.+?)@([\d.,]+)\s+([A-Z]{3})"
-    r"(?:\s+\([A-Z0-9]{12}\))?$"
+    r"^(?:FUSION:\s+)?(Buy|Sell|Acquisto|Vendita|Achat|Vente|Kauf|Verkauf)"
+    r"\s+(\d[\d'’.]*(?:[.,]\d+)?)"
+    r"(?:\s+(.+?)@|\s+zu je)"
+    r"\s*([\d.,'’]+)\s+([A-Z]{3})"
+    r"(?:\s+\(([A-Z0-9]{12})\))?$"
 )
 
 # Regex for delisting lines, e.g.:
@@ -139,8 +149,10 @@ class DegiroImporter:
         )
 
         # Step 1 – Seed closing balances from Portfolio.csv
-        cash_balance: Optional[Decimal] = None
-        cash_currency: str = "CHF"
+        # Portfolio.csv holds one "CASH & CASH FUND & FTX CASH (<currency>)" row per
+        # currency wallet, so cash is accumulated per currency (insertion ordered)
+        # and each currency becomes its own bank account in step 8.
+        cash_balances: Dict[str, Decimal] = defaultdict(Decimal)
 
         end_plus_one = self.period_to + timedelta(days=1)
 
@@ -149,8 +161,12 @@ class DegiroImporter:
         isin_to_entry: Dict[str, PortfolioEntry] = {}
         for entry in portfolio_entries:
             if entry.is_cash:
-                cash_balance = entry.local_amount
-                cash_currency = entry.local_currency or "CHF"
+                if not entry.local_currency:
+                    logger.warning(
+                        "Cash row %r in Portfolio.csv has no currency; assuming CHF",
+                        entry.product,
+                    )
+                cash_balances[entry.local_currency or "CHF"] += entry.local_amount
                 continue
             if not _valid_isin(entry.isin):
                 logger.debug("Skipping portfolio entry with non-ISIN: %s", entry.isin)
@@ -301,18 +317,21 @@ class DegiroImporter:
             assume_zero_if_no_balances=True,
         )
 
-        # Step 8 – Augment bank accounts
-        if cash_balance is not None:
-            cash_entry = CashAccountEntry(
+        # Step 8 – Augment bank accounts, one per cash currency. Zero balances are
+        # kept: a wallet that is listed but empty is still a reportable account.
+        cash_entries = [
+            CashAccountEntry(
                 account_id=self._depot_id,
-                currency=cash_currency,
-                closing_balance=cash_balance,
+                currency=currency,
+                closing_balance=balance,
                 payments=[],
                 country="NL",
-                name=f"{self._depot_id} {cash_currency}",
-                number=f"{self._depot_id}-{cash_currency}",
+                name=f"{self._depot_id} {currency}",
+                number=f"{self._depot_id}-{currency}",
             )
-            augment_list_of_bank_accounts(statement, [cash_entry])
+            for currency, balance in cash_balances.items()
+        ]
+        augment_list_of_bank_accounts(statement, cash_entries)
 
         return statement
 
@@ -338,14 +357,12 @@ class DegiroImporter:
     ) -> None:
         m = _TRADE_RE.match(row.description)
         if not m:
-            logger.warning(
-                "BUY_SELL row %d: cannot parse description %r",
-                row.raw_row,
-                row.description,
+            # Fail loudly: silently dropping a trade would corrupt positions.
+            raise ValueError(
+                f"BUY_SELL row {row.raw_row}: cannot parse description {row.description!r}"
             )
-            return
 
-        action, qty_str, _name, price_str, currency = m.groups()
+        action, qty_str, _name, price_str, currency, desc_isin = m.groups()
         qty = Decimal(normalize_number(qty_str))
         price = Decimal(normalize_number(price_str))
 
@@ -354,9 +371,12 @@ class DegiroImporter:
 
         # Determine ISIN – prefer the row's ISIN column, fall back to regex name
         isin = row.isin if _valid_isin(row.isin) else None
+        if isin is None and desc_isin and _valid_isin(desc_isin):
+            isin = desc_isin
         if isin is None:
-            logger.warning("BUY_SELL row %d: no valid ISIN available", row.raw_row)
-            return
+            raise ValueError(
+                f"BUY_SELL row {row.raw_row}: no valid ISIN available ({row.description!r})"
+            )
 
         product = row.product or _name
         sec_pos = self._make_sec_pos(isin, product)
@@ -400,14 +420,25 @@ class DegiroImporter:
             amount=row.change_amount,
             broker_label="Dividend",
         )
+        positions[sec_pos]["payments"].append(payment)
 
-        # Look up and apply matching withholding tax
+        # Look up matching withholding tax and record it as its own payment.
+        # _accumulate_broker() in the payment reconciliation calculator expects
+        # dividend and withholding to live on separate SecurityPayment objects
+        # (the convention IBKR/Fidelity already follow); a single payment
+        # carrying both would have its dividend amount silently dropped there.
         tax_rows = div_tax_lookup.get((row.value_date, row.isin), [])
         if tax_rows:
             tax_row = tax_rows.pop(0)
-            apply_withholding_tax_fields(payment, tax_row.change_amount, tax_row.change_currency)
-
-        positions[sec_pos]["payments"].append(payment)
+            tax_payment = build_security_payment(
+                payment_date=row.value_date,
+                description=product or row.isin,
+                currency=tax_row.change_currency,
+                amount=tax_row.change_amount,
+                broker_label="Dividend Tax",
+                is_withholding=True,
+            )
+            positions[sec_pos]["payments"].append(tax_payment)
 
     def _process_delisting(
         self,

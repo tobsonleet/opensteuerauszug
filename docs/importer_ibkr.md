@@ -10,7 +10,7 @@ OpenSteuerAuszug processes IBKR data using [**Flex Query XML files**](https://ww
 
 1.  **Log in** to your IBKR Account Management portal.
 2.  Navigate to **"Performance & Reports" > "Flex Queries"**.
-3.  (onetime) **Create a new Flex Query** or modify an existing one.
+3.  (onetime) **Create a new Activity Flex Query** or modify an existing one.
     *   Give your query a descriptive name (e.g., "Annual Tax Report").
     *   Select the **XML format**.
     *   Ensure the following sections are included in your query configuration. The importer relies on specific fields within these sections (see below).
@@ -45,6 +45,7 @@ The importer uses the `ibflex` library to parse the XML, this can be quite sensi
     *   Records securities transferred in or out of the account.
     *   Critical fields per transfer: `date` (or `dateTime`), `symbol`, `description`, `conid`, `isin`, `quantity`, `direction` ("IN" or "OUT"), `currency`, `type`, `account`.
     *   *Note: Cash transfers are generally ignored by this section in the importer.*
+    *   *Note: If both the "Transfer" and "Lot" options are selected, IBKR reports each transfer once more split into `TransferLot` entries. The importer uses the `Transfer` entry and ignores the matching `TransferLot` entries, so selecting both is fine.*
 
 5.  **Corporate Actions (`CorporateActions`)**:
     *   Records corporate actions like stock splits, rights issues, and mergers.
@@ -53,12 +54,12 @@ The importer uses the `ibflex` library to parse the XML, this can be quite sensi
 6.  **Cash Transactions (`CashTransactions`)**:
     *   Details all cash movements including dividends, interest, fees.
     *   Critical fields per transaction: `dateTime` (or `tradeDate`), `description`, `amount`, `currency`, `conid` (if linked to a security), `isin`, `symbol`, `type` (e.g., "Dividends", "Withholding Tax", "Interest", "Fees", "Deposits/Withdrawals").
-    *   *Note: "Deposits/Withdrawals" are generally ignored. "Fees" and "BrokerInterestPaid" are logged but not currently used to populate specific cost/liability sections in the Steuerauszug.* "BrokerInterestReceived" is processed as income.
+    *   *Note: "Deposits/Withdrawals" are generally ignored. "BrokerInterestReceived" is processed as bank account interest income. "BrokerInterestPaid" debit interest entries (`<CURRENCY> DEBIT INT FOR ...`) are imported and moved into the liabilities (`listOfLiabilities` / Schuldzinsen) section — not netted against credit interest. Other "BrokerInterestPaid" entries (such as negative credit interest charged on positive cash balances or short-stock borrow fees) as well as "Fees"/"AdvisorFees" are logged and ignored.*
 
 7.  **Cash Report (`CashReport`)**:
     *   Summarizes cash balances for each currency held.
     *   Critical fields per currency entry: `currency` (code), `endingCash` (or `balance` if `reportDate` aligns with period end).
-    *   *Note: Entries for "BASE_SUMMARY" currency are ignored.*
+    *   *Note: Entries for "BASE_SUMMARY" currency are ignored. Negative year-end currency balances are converted into liabilities (`listOfLiabilities` / Schulden).*
 
 4.  **Save and Run the Query**:
     *   Save your Flex Query configuration.
@@ -70,7 +71,7 @@ It is crucial that the Flex Query covers the **entire tax year** and is in **XML
 
 ## Configuration (`config.toml`)
 
-Because Interactive Brokers specifies relatively complete data in its exports, this importer currently requires no specific configuration.
+Because Interactive Brokers specifies relatively complete data in its exports, this importer currently requires no specific configuration and you can disregard  the warning *"Broker 'ibkr' not found in configuration. Cannot list accounts."*
 
 ## Running Opensteuerauszug
 

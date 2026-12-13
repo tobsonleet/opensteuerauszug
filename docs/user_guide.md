@@ -31,7 +31,7 @@ opensteuerauszug process path/to/broker_export.xml \
 If you prefer not to install the tool, `uv run --with git+https://github.com/vroonhof/opensteuerauszug.git opensteuerauszug ...`
 also works for one-off commands.
 
-You can replace `ibkr` with `schwab`, `fidelity`, or `degiro` depending on your source data.
+You can replace `ibkr` with `schwab`, `fidelity`, `degiro`, or `mssb` depending on your source data.
 
 Prefer not to install anything? Download the standalone web app (a single
 HTML file that runs entirely in your browser) and follow the on-screen
@@ -230,6 +230,7 @@ Currently supported brokers and their specific guides:
 *   **[Interactive Brokers (IBKR)](importer_ibkr.md)**: For brokerage accounts.
 *   **[Fidelity Investments](importer_fidelity.md)**: For brokerage accounts.
 *   **[DEGIRO](importer_degiro.md)**: For brokerage accounts.
+*   **[Morgan Stanley (MSSB)](importer_mssb.md)**: For StockPlan Connect equity award accounts (Alphabet GSUs). Experimental: requires `experimental_importers = true` in the `[general]` section of `config.toml`.
 
 Please refer to the documentation for your specific broker by clicking the links above to understand what files to download, their formats, and any specific configurations required in `config.toml`.
 
@@ -277,13 +278,13 @@ Neither of the following options is currently complete and should not be used.
 One all the data is setup the Steuerauszug can be generated with
 
 ```console
-opensteuerauszug process {broker data location} --importer {schwab|ibkr|fidelity|degiro} --tax-year {tax year} -o {output filename.pdf}
+opensteuerauszug process {broker data location} --importer {schwab|ibkr|fidelity|degiro|mssb} --tax-year {tax year} -o {output filename.pdf}
 ```
 
 for minimal mode
 
 ```console
-opensteuerauszug process {broker data location} --importer {schwab|ibkr|fidelity|degiro} --tax-calculation-level minimal --tax-year {tax year} -o {output filename.pdf}
+opensteuerauszug process {broker data location} --importer {schwab|ibkr|fidelity|degiro|mssb} --tax-calculation-level minimal --tax-year {tax year} -o {output filename.pdf}
 ```
 
 If doing active development it is best to place any real tax data including the generated output outside of the source tree or in the `/private` directory. 
@@ -330,7 +331,7 @@ See [docs/verify_existing.md](verify_existing.md) for instructions on verifying 
 
 While OpenSteuerAuszug aims to be comprehensive, there are certain limitations to be aware of:
 
-*   **Complex Financial Instruments**: At the moment the software supports simple equities (Shares and Funds) and cash holdings. Derivatives, fees, liabilities, bonds, currencies for investment and other complex investments including those 'Differenzbesteuerung' are not supported.
+*   **Complex Financial Instruments**: At the moment the software supports simple equities (Shares and Funds), cash holdings, and basic negative cash/margin balances with debit interest (reported as liabilities). Derivatives, fees, bonds, other complex liabilities, currencies for investment, and instruments requiring 'Differenzbesteuerung' are not supported.
 *   **Swiss Brokers or non-standard withholding**: Currently for import it targets the use cases the author has. US brokers, W8-BEN in place.
 *   **Corporate Actions**: While common corporate actions (e.g., stock splits, simple dividends) are generally handled, very complex or unusual ones (e.g., mergers with mixed cash/stock offers, spin-offs with non-standard terms) might not be interpreted correctly automatically and could require manual adjustments in your tax software.
 *   **Broker Data Quality**: The accuracy of the generated Steuerauszug heavily depends on the quality and completeness of the data provided by your bank/broker. If their export files are missing information or contain errors, OpenSteuerAuszug may not be able to compensate.

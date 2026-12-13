@@ -152,6 +152,28 @@ SAMPLE_IBKR_FLEX_XML_TRANSFER = """
 </FlexQueryResponse>
 """
 
+# Flex query with both "Transfer" and "Lot" options selected: the Transfer is
+# repeated as TransferLot entries which must not be double counted (issue #440).
+SAMPLE_IBKR_FLEX_XML_TRANSFER_WITH_LOTS = """
+<FlexQueryResponse queryName="TransferLotQuery" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1234567" fromDate="2025-01-01" toDate="2025-12-31" period="Year" whenGenerated="2026-01-15T10:00:00">
+      <Transfers>
+        <Transfer accountId="U1234567" type="FOP" direction="IN" assetCategory="STK" symbol="GOOG" description="ALPHABET INC-CL C" conid="208813720" isin="US02079K1079" currency="USD" quantity="84" date="20251104" account="Other Account" />
+        <TransferLot accountId="U1234567" type="FOP" direction="IN" assetCategory="STK" symbol="GOOG" description="ALPHABET INC-CL C" conid="208813720" isin="US02079K1079" currency="USD" quantity="52.412" date="20251104" account="Other Account" />
+        <TransferLot accountId="U1234567" type="FOP" direction="IN" assetCategory="STK" symbol="GOOG" description="ALPHABET INC-CL C" conid="208813720" isin="US02079K1079" currency="USD" quantity="31.588" date="20251104" account="Other Account" />
+      </Transfers>
+      <OpenPositions>
+        <OpenPosition accountId="U1234567" assetCategory="STK" symbol="GOOG" description="ALPHABET INC-CL C" conid="208813720" isin="US02079K1079" currency="USD" position="84" markPrice="100" positionValue="8400" reportDate="20251231" />
+      </OpenPositions>
+      <CashReport>
+        <CashReportCurrency accountId="U1234567" currency="USD" endingCash="0" fromDate="2025-01-01" toDate="2025-12-31" />
+      </CashReport>
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>
+"""
+
 SAMPLE_IBKR_FLEX_XML_TRANSFER_WRONG_SIGN = """
 <FlexQueryResponse queryName="TransferQueryWrong" type="AF">
   <FlexStatements count="1">
@@ -694,6 +716,30 @@ def test_transfer_to_stock(sample_ibkr_settings):
         transfer_stock = transfers[0]
         assert transfer_stock.quantity == Decimal("10")
         assert transfer_stock.name == "INTERNAL Other Account"
+    finally:
+        if os.path.exists(xml_file_path):
+            os.remove(xml_file_path)
+
+
+def test_transfer_lots_not_double_counted(sample_ibkr_settings):
+    importer = IbkrImporter(
+        period_from=date(2025, 1, 1),
+        period_to=date(2025, 12, 31),
+        account_settings_list=sample_ibkr_settings,
+    )
+
+    with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".xml") as tmp_file:
+        tmp_file.write(SAMPLE_IBKR_FLEX_XML_TRANSFER_WITH_LOTS)
+        xml_file_path = tmp_file.name
+
+    try:
+        tax_statement = importer.import_files([xml_file_path])
+
+        depot = tax_statement.listOfSecurities.depot[0]
+        goog_sec = next(s for s in depot.security if s.isin == "US02079K1079")
+        transfers = [s for s in goog_sec.stock if s.mutation]
+        assert len(transfers) == 1
+        assert transfers[0].quantity == Decimal("84")
     finally:
         if os.path.exists(xml_file_path):
             os.remove(xml_file_path)
@@ -2139,9 +2185,12 @@ SAMPLE_IBKR_FLEX_XML_WHTAX_NO_SECURITY = """
       <CashTransactions>
         <CashTransaction accountId="U1234567" acctAlias="" model="" currency="CHF" fxRateToBase="1" assetCategory="" subCategory="" symbol="" description="WITHHOLDING @ 30% ON YIELD ENHANCEMENT INCOME  FOR FEB-2025" conid="" securityID="" securityIDType="" cusip="" isin="" figi="" listingExchange="" underlyingConid="" underlyingSymbol="" underlyingSecurityID="" underlyingListingExchange="" issuer="" issuerCountryCode="" multiplier="0" strike="" expiry="" putCall="" principalAdjustFactor="" dateTime="20250305" settleDate="20250305" availableForTradingDate="" amount="-0.32" type="Withholding Tax" tradeID="" code="" transactionID="90000001" reportDate="20250305" exDate="" clientReference="" actionID="" levelOfDetail="DETAIL" serialNumber="" deliveryType="" commodityType="" fineness="0.0" weight="0.0" />
         <CashTransaction accountId="U1234567" acctAlias="" model="" currency="CHF" fxRateToBase="1" assetCategory="" subCategory="" symbol="" description="CANCEL WITHHOLDING ON YIELD ENHANCEMENT INCOME  FOR FEB-2025" conid="" securityID="" securityIDType="" cusip="" isin="" figi="" listingExchange="" underlyingConid="" underlyingSymbol="" underlyingSecurityID="" underlyingListingExchange="" issuer="" issuerCountryCode="" multiplier="0" strike="" expiry="" putCall="" principalAdjustFactor="" dateTime="20250319" settleDate="20250319" availableForTradingDate="" amount="0.32" type="Withholding Tax" tradeID="" code="" transactionID="90000002" reportDate="20250319" exDate="" clientReference="" actionID="" levelOfDetail="DETAIL" serialNumber="" deliveryType="" commodityType="" fineness="0.0" weight="0.0" />
+        <CashTransaction accountId="U1234567" acctAlias="" model="" currency="USD" fxRateToBase="0.85914" assetCategory="" subCategory="" symbol="" description="WITHHOLDING @ 30% ON CREDIT INT FOR MAR-2025" conid="" securityID="" securityIDType="" cusip="" isin="" figi="" listingExchange="" underlyingConid="" underlyingSymbol="" underlyingSecurityID="" underlyingListingExchange="" issuer="" issuerCountryCode="" multiplier="0" strike="" expiry="" putCall="" principalAdjustFactor="" dateTime="20250403" settleDate="20250403" availableForTradingDate="" amount="-5.99" type="Withholding Tax" tradeID="" code="" transactionID="90000003" reportDate="20250403" exDate="" clientReference="" actionID="" levelOfDetail="DETAIL" serialNumber="" deliveryType="" commodityType="" fineness="0.0" weight="0.0" />
+        <CashTransaction accountId="U1234567" acctAlias="" model="" currency="USD" fxRateToBase="0.82385" assetCategory="" subCategory="" symbol="" description="CANCEL WITHHOLDING ON CREDIT INT FOR MAR-2025" conid="" securityID="" securityIDType="" cusip="" isin="" figi="" listingExchange="" underlyingConid="" underlyingSymbol="" underlyingSecurityID="" underlyingListingExchange="" issuer="" issuerCountryCode="" multiplier="0" strike="" expiry="" putCall="" principalAdjustFactor="" dateTime="20250429" settleDate="20250429" availableForTradingDate="" amount="5.99" type="Withholding Tax" tradeID="" code="" transactionID="90000004" reportDate="20250429" exDate="" clientReference="" actionID="" levelOfDetail="DETAIL" serialNumber="" deliveryType="" commodityType="" fineness="0.0" weight="0.0" />
       </CashTransactions>
       <CashReport>
         <CashReportCurrency accountId="U1234567" currency="CHF" endingCash="1000.00" />
+        <CashReportCurrency accountId="U1234567" currency="USD" endingCash="500.00" />
       </CashReport>
     </FlexStatement>
   </FlexStatements>
@@ -2149,9 +2198,11 @@ SAMPLE_IBKR_FLEX_XML_WHTAX_NO_SECURITY = """
 """
 
 
-def test_withholding_tax_without_security_creates_bank_payment(sample_ibkr_settings):
-    """Withholding tax not linked to a security (e.g. yield enhancement) should
-    fall through to create a BankAccountPayment instead of raising ValueError."""
+def test_withholding_tax_without_security_is_ignored(sample_ibkr_settings):
+    """Withholding tax not linked to a security (e.g. credit interest or yield enhancement)
+    should be skipped without raising ValueError or creating BankAccountPayments (which would
+    otherwise cause negative deductions to be moved to Schulden/liabilities and positive
+    cancellations to be taxed as bank interest income)."""
 
     period_from = date(2025, 1, 1)
     period_to = date(2025, 12, 31)
@@ -2170,25 +2221,21 @@ def test_withholding_tax_without_security_creates_bank_payment(sample_ibkr_setti
         tax_statement = importer.import_files([xml_file_path])
 
         assert tax_statement.listOfBankAccounts is not None
-        assert len(tax_statement.listOfBankAccounts.bankAccount) == 1
+        assert len(tax_statement.listOfBankAccounts.bankAccount) == 2
 
-        bank_account = tax_statement.listOfBankAccounts.bankAccount[0]
-        assert bank_account.bankAccountNumber == "U1234567-CHF"
-        assert bank_account.taxValue is not None
-        assert bank_account.taxValue.balance == Decimal("1000.00")
+        accounts_by_num = {
+            ba.bankAccountNumber: ba for ba in tax_statement.listOfBankAccounts.bankAccount
+        }
+        chf_account = accounts_by_num["U1234567-CHF"]
+        assert chf_account.taxValue is not None
+        assert chf_account.taxValue.balance == Decimal("1000.00")
+        assert chf_account.payment == []
 
-        assert len(bank_account.payment) == 2
-        payments_by_amount = {p.amount: p for p in bank_account.payment}
-        assert Decimal("-0.32") in payments_by_amount
-        assert Decimal("0.32") in payments_by_amount
-
-        wht = payments_by_amount[Decimal("-0.32")]
-        assert wht.name == "WITHHOLDING @ 30% ON YIELD ENHANCEMENT INCOME  FOR FEB-2025"
-        assert wht.amountCurrency == "CHF"
-
-        cancel = payments_by_amount[Decimal("0.32")]
-        assert cancel.name == "CANCEL WITHHOLDING ON YIELD ENHANCEMENT INCOME  FOR FEB-2025"
-        assert cancel.amountCurrency == "CHF"
+        usd_account = accounts_by_num["U1234567-USD"]
+        assert usd_account.taxValue is not None
+        assert usd_account.taxValue.balance == Decimal("500.00")
+        assert usd_account.payment == []
+        assert tax_statement.listOfLiabilities is None
     finally:
         if os.path.exists(xml_file_path):
             os.remove(xml_file_path)
